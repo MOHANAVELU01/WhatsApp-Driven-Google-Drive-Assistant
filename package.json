@@ -1,0 +1,54 @@
+{
+  "name": "whatsapp-driven-google-drive-assistant",
+  "version": "1.0.0",
+  "description": "A powerful n8n workflow that enables Google Drive operations through WhatsApp messages with AI-powered document summarization",
+  "main": "index.js",
+  "scripts": {
+    "start": "docker-compose up -d",
+    "stop": "docker-compose down",
+    "restart": "docker-compose restart",
+    "logs": "docker-compose logs -f n8n",
+    "setup": "node scripts/setup-credentials.js",
+    "setup:audit": "node scripts/setup-audit-log.js",
+    "test": "node scripts/test-commands.js",
+    "test:webhook": "node scripts/test-webhook.js",
+    "clean": "docker-compose down -v && docker system prune -f",
+    "backup": "docker exec whatsapp-drive-assistant-n8n tar -czf /tmp/n8n-backup.tar.gz /home/node/.n8n",
+    "restore": "docker cp n8n-backup.tar.gz whatsapp-drive-assistant-n8n:/tmp/ && docker exec whatsapp-drive-assistant-n8n tar -xzf /tmp/n8n-backup.tar.gz -C /"
+  },
+  "keywords": [
+    "n8n",
+    "whatsapp",
+    "google-drive",
+    "ai",
+    "automation",
+    "workflow",
+    "twilio",
+    "openai",
+    "document-summarization"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/whatsapp-driven-google-drive-assistant.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yourusername/whatsapp-driven-google-drive-assistant/issues"
+  },
+  "homepage": "https://github.com/yourusername/whatsapp-driven-google-drive-assistant#readme",
+  "dependencies": {
+    "dotenv": "^16.3.1",
+    "axios": "^1.6.0",
+    "googleapis": "^128.0.0",
+    "openai": "^4.20.0",
+    "twilio": "^4.19.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  },
+  "engines": {
+    "node": ">=16.0.0",
+    "npm": ">=8.0.0"
+  }
+}

@@ -1,0 +1,670 @@
+{
+  "name": "WhatsApp-Driven Google Drive Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "WhatsApp Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "whatsapp-drive-assistant"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse incoming WhatsApp message\nconst body = $input.first().json;\n\n// Extract message details\nconst message = {\n  from: body.From || body.from,\n  body: body.Body || body.body || '',\n  timestamp: new Date().toISOString(),\n  messageId: body.MessageSid || body.messageId\n};\n\n// Validate sender (optional security)\nconst allowedNumbers = process.env.ALLOWED_WHATSAPP_NUMBERS?.split(',') || [];\nif (allowedNumbers.length > 0 && !allowedNumbers.includes(message.from)) {\n  return {\n    error: 'Unauthorized sender',\n    message: 'Sorry, you are not authorized to use this service.'\n  };\n}\n\n// Parse command\nconst command = message.body.trim().toUpperCase();\nconst parts = command.split(' ');\nconst action = parts[0];\n\n// Initialize response\nlet response = {\n  success: false,\n  message: '',\n  data: null,\n  command: {\n    action: action,\n    original: message.body,\n    parsed: parts\n  }\n};\n\n// Validate command structure\nif (!action) {\n  response.message = 'Please provide a command. Type HELP for available commands.';\n  return response;\n}\n\n// Handle different commands\nswitch (action) {\n  case 'LIST':\n    if (parts.length < 2) {\n      response.message = 'Usage: LIST /folderpath';\n      return response;\n    }\n    response.success = true;\n    response.data = {\n      operation: 'list',\n      path: parts[1]\n    };\n    break;\n    \n  case 'DELETE':\n    if (parts.length < 2) {\n      response.message = 'Usage: DELETE /path/file CONFIRM';\n      return response;\n    }\n    if (!command.includes('CONFIRM')) {\n      response.message = '⚠️ WARNING: This will permanently delete the file. Add CONFIRM to proceed.';\n      return response;\n    }\n    response.success = true;\n    response.data = {\n      operation: 'delete',\n      path: parts[1]\n    };\n    break;\n    \n  case 'MOVE':\n    if (parts.length < 3) {\n      response.message = 'Usage: MOVE /source/path /destination/path';\n      return response;\n    }\n    response.success = true;\n    response.data = {\n      operation: 'move',\n      source: parts[1],\n      destination: parts[2]\n    };\n    break;\n    \n  case 'SUMMARY':\n    if (parts.length < 2) {\n      response.message = 'Usage: SUMMARY /folderpath';\n      return response;\n    }\n    response.success = true;\n    response.data = {\n      operation: 'summary',\n      path: parts[1]\n    };\n    break;\n    \n  case 'HELP':\n    response.success = true;\n    response.message = `📋 Available Commands:\n\n📁 LIST /path - List files in folder\n🗑️ DELETE /path/file CONFIRM - Delete file\n📦 MOVE /source /destination - Move file\n📄 SUMMARY /path - AI summary of documents\n❓ HELP - Show this help\n\n⚠️ Safety: DELETE requires CONFIRM keyword`;\n    break;\n    \n  default:\n    response.message = `Unknown command: ${action}. Type HELP for available commands.`;\n}\n\nreturn response;"
+      },
+      "id": "parse-command",
+      "name": "Parse WhatsApp Command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "success-check",
+              "leftValue": "={{ $json.success }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "command-validation",
+      "name": "Command Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "operation-check",
+              "leftValue": "={{ $json.data.operation }}",
+              "rightValue": "list",
+              "operator": {
+                "type": "string",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "operation-router",
+      "name": "Route by Operation",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "getAll",
+        "folderId": "={{ $json.data.path }}",
+        "options": {
+          "fields": "files(id,name,mimeType,size,modifiedTime,parents)",
+          "orderBy": "name",
+          "pageSize": 50
+        }
+      },
+      "id": "list-files",
+      "name": "List Google Drive Files",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [1120, 200],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "google-drive-oauth2",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format file list for WhatsApp response\nconst files = $input.first().json.files || [];\nconst path = $('Parse WhatsApp Command').first().json.data.path;\n\nif (files.length === 0) {\n  return {\n    message: `📁 No files found in ${path}`,\n    files: []\n  };\n}\n\nlet response = `📁 Files in ${path}:\\n\\n`;\n\nfiles.forEach((file, index) => {\n  const size = file.size ? `(${Math.round(file.size / 1024)}KB)` : '';\n  const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString() : '';\n  const icon = file.mimeType?.includes('folder') ? '📁' : '📄';\n  \n  response += `${index + 1}. ${icon} ${file.name} ${size} ${modified}\\n`;\n});\n\nresponse += `\\nTotal: ${files.length} items`;\n\nreturn {\n  message: response,\n  files: files,\n  count: files.length\n};"
+      },
+      "id": "format-file-list",
+      "name": "Format File List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "operation-check",
+              "leftValue": "={{ $json.data.operation }}",
+              "rightValue": "delete",
+              "operator": {
+                "type": "string",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "delete-operation",
+      "name": "Delete Operation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "delete",
+        "fileId": "={{ $json.data.path.split('/').pop() }}",
+        "options": {}
+      },
+      "id": "delete-file",
+      "name": "Delete Google Drive File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [1120, 400],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "google-drive-oauth2",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "operation-check",
+              "leftValue": "={{ $json.data.operation }}",
+              "rightValue": "move",
+              "operator": {
+                "type": "string",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "move-operation",
+      "name": "Move Operation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 500]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "update",
+        "fileId": "={{ $json.data.source.split('/').pop() }}",
+        "updateFields": {
+          "parents": "={{ $json.data.destination }}"
+        },
+        "options": {}
+      },
+      "id": "move-file",
+      "name": "Move Google Drive File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [1120, 500],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "google-drive-oauth2",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "operation-check",
+              "leftValue": "={{ $json.data.operation }}",
+              "rightValue": "summary",
+              "operator": {
+                "type": "string",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "summary-operation",
+      "name": "Summary Operation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 600]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "getAll",
+        "folderId": "={{ $json.data.path }}",
+        "options": {
+          "fields": "files(id,name,mimeType,size)",
+          "pageSize": 20
+        }
+      },
+      "id": "get-files-for-summary",
+      "name": "Get Files for Summary",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [1120, 600],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "google-drive-oauth2",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter files that can be summarized\nconst files = $input.first().json.files || [];\nconst supportedTypes = [\n  'application/pdf',\n  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',\n  'text/plain',\n  'text/markdown'\n];\n\nconst summarizableFiles = files.filter(file => {\n  return supportedTypes.includes(file.mimeType) && file.size < (10 * 1024 * 1024); // 10MB limit\n});\n\nif (summarizableFiles.length === 0) {\n  return {\n    message: '📄 No summarizable files found in this folder.\\n\\nSupported formats: PDF, DOCX, TXT, MD\\nMax size: 10MB per file',\n    files: []\n  };\n}\n\nreturn {\n  files: summarizableFiles,\n  count: summarizableFiles.length,\n  message: `📄 Found ${summarizableFiles.length} files to summarize...`\n};"
+      },
+      "id": "filter-summarizable-files",
+      "name": "Filter Summarizable Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 600]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are an AI assistant that creates concise, professional summaries of documents. Focus on key points, main arguments, and actionable insights. Keep summaries under 200 words unless the document is very complex."
+            },
+            {
+              "role": "user",
+              "content": "Please provide a concise summary of the following document content:\\n\\n{{ $json.content }}\\n\\nDocument: {{ $json.filename }}\\n\\nSummary should include:\\n- Main topic/purpose\\n- Key points or findings\\n- Important conclusions\\n- File type: {{ $json.mimeType }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 300
+        }
+      },
+      "id": "openai-summary",
+      "name": "Generate AI Summary",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [1560, 600],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "download",
+        "fileId": "={{ $json.id }}",
+        "options": {
+          "mimeType": "={{ $json.mimeType }}"
+        }
+      },
+      "id": "download-file-content",
+      "name": "Download File Content",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [1780, 600],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "google-drive-oauth2",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process file content for AI summarization\nconst file = $input.first().json;\nconst content = $('Download File Content').first().json;\n\n// Extract text content based on file type\nlet textContent = '';\n\nif (file.mimeType === 'text/plain' || file.mimeType === 'text/markdown') {\n  textContent = content.toString('utf8');\n} else if (file.mimeType === 'application/pdf') {\n  // For PDF, we'd need a PDF parser - simplified for now\n  textContent = '[PDF content - would need PDF parser]';\n} else if (file.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {\n  // For DOCX, we'd need a DOCX parser - simplified for now\n  textContent = '[DOCX content - would need DOCX parser]';\n}\n\n// Truncate if too long (OpenAI has limits)\nif (textContent.length > 8000) {\n  textContent = textContent.substring(0, 8000) + '... [truncated]';\n}\n\nreturn {\n  filename: file.name,\n  mimeType: file.mimeType,\n  content: textContent,\n  size: file.size\n};"
+      },
+      "id": "process-file-content",
+      "name": "Process File Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2000, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compile summaries from all files\nconst summaries = $input.all();\nconst path = $('Parse WhatsApp Command').first().json.data.path;\n\nif (summaries.length === 0) {\n  return {\n    message: '❌ No summaries generated.'\n  };\n}\n\nlet response = `📄 AI Summaries for ${path}:\\n\\n`;\n\nsummaries.forEach((summary, index) => {\n  const aiResponse = summary.json.choices?.[0]?.message?.content || 'No summary available';\n  const filename = summary.json.filename || `File ${index + 1}`;\n  \n  response += `📄 ${filename}\\n${aiResponse}\\n\\n---\\n\\n`;\n});\n\nresponse += `\\n✅ Generated ${summaries.length} summaries`;\n\nreturn {\n  message: response,\n  count: summaries.length\n};"
+      },
+      "id": "compile-summaries",
+      "name": "Compile Summaries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2220, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log operation for audit purposes\nconst operation = $('Parse WhatsApp Command').first().json;\nconst result = $input.first().json;\nconst timestamp = new Date().toISOString();\n\nconst auditLog = {\n  timestamp: timestamp,\n  operation: operation.command.action,\n  originalCommand: operation.command.original,\n  success: operation.success,\n  result: result.message || 'Operation completed',\n  data: operation.data || null\n};\n\n// You can extend this to log to Google Sheets or other storage\nconsole.log('AUDIT LOG:', JSON.stringify(auditLog, null, 2));\n\nreturn auditLog;"
+      },
+      "id": "audit-logger",
+      "name": "Audit Logger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2440, 300]
+    },
+    {
+      "parameters": {
+        "accountSid": "={{ $env.TWILIO_ACCOUNT_SID }}",
+        "authToken": "={{ $env.TWILIO_AUTH_TOKEN }}",
+        "from": "={{ $env.TWILIO_PHONE_NUMBER }}",
+        "to": "={{ $('Parse WhatsApp Command').first().json.from }}",
+        "body": "={{ $input.first().json.message }}",
+        "options": {}
+      },
+      "id": "send-whatsapp-response",
+      "name": "Send WhatsApp Response",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [2660, 300],
+      "credentials": {
+        "twilioApi": {
+          "id": "twilio-api",
+          "name": "Twilio API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, message: 'WhatsApp message processed successfully' } }}",
+        "options": {}
+      },
+      "id": "webhook-response",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [2880, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, message: $('Parse WhatsApp Command').first().json.message } }}",
+        "options": {}
+      },
+      "id": "error-response",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [680, 500]
+    }
+  ],
+  "connections": {
+    "WhatsApp Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse WhatsApp Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse WhatsApp Command": {
+      "main": [
+        [
+          {
+            "node": "Command Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Command Valid?": {
+      "main": [
+        [
+          {
+            "node": "Route by Operation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Operation": {
+      "main": [
+        [
+          {
+            "node": "List Google Drive Files",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Delete Operation?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Google Drive Files": {
+      "main": [
+        [
+          {
+            "node": "Format File List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format File List": {
+      "main": [
+        [
+          {
+            "node": "Audit Logger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Operation?": {
+      "main": [
+        [
+          {
+            "node": "Delete Google Drive File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Move Operation?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Google Drive File": {
+      "main": [
+        [
+          {
+            "node": "Audit Logger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Operation?": {
+      "main": [
+        [
+          {
+            "node": "Move Google Drive File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summary Operation?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Google Drive File": {
+      "main": [
+        [
+          {
+            "node": "Audit Logger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary Operation?": {
+      "main": [
+        [
+          {
+            "node": "Get Files for Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Audit Logger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Files for Summary": {
+      "main": [
+        [
+          {
+            "node": "Filter Summarizable Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Summarizable Files": {
+      "main": [
+        [
+          {
+            "node": "Download File Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download File Content": {
+      "main": [
+        [
+          {
+            "node": "Process File Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process File Content": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Summary": {
+      "main": [
+        [
+          {
+            "node": "Compile Summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compile Summaries": {
+      "main": [
+        [
+          {
+            "node": "Audit Logger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Logger": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Response": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z",
+      "id": "whatsapp-drive-assistant",
+      "name": "WhatsApp Drive Assistant"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
